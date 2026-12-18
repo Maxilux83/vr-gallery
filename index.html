@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <title>VR-галерея старих майстрів</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script src="https://cdn.jsdelivr.net/npm/aframe@1.6.0/dist/aframe.min.js"></script>
+<script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+<script>window.AFRAME || document.write('<script src="https://cdn.jsdelivr.net/npm/aframe@1.6.0/dist/aframe.min.js"><\/script>')</script>
+<script>window.AFRAME || document.write('<script src="https://unpkg.com/aframe@1.6.0/dist/aframe.min.js"><\/script>')</script>
 <style>
   #hud{position:fixed;top:8px;left:8px;z-index:10;max-width:420px;max-height:45vh;overflow:auto;
        font:12px/1.4 system-ui,sans-serif;color:#eee;background:rgba(0,0,0,.6);padding:8px 10px;border-radius:8px}
@@ -45,6 +47,10 @@
 </a-scene>
 
 <script>
+if (!window.AFRAME) {
+  document.querySelector('#hud').innerHTML = '<b>Помилка:</b> не вдалося завантажити бібліотеку A-Frame (усі 3 джерела). Перевірте інтернет/блокувальники й оновіть сторінку (Ctrl+F5).';
+  throw new Error('AFRAME not loaded');
+}
 const THREE = AFRAME.THREE;
 
 /* =====================================================================
