@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>VR-галерея старих майстрів</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://cdn.jsdelivr.net/npm/aframe@1.6.0/dist/aframe.min.js"></script>
+<style>
+  #hud{position:fixed;top:8px;left:8px;z-index:10;max-width:420px;max-height:45vh;overflow:auto;
+       font:12px/1.4 system-ui,sans-serif;color:#eee;background:rgba(0,0,0,.6);padding:8px 10px;border-radius:8px}
+  #hud b{color:#f3d58a}
+  #hud .ok{color:#9fe3a1} #hud .bad{color:#ff9a9a}
+</style>
+</head>
+<body>
+<div id="hud"><b>Завантаження картин…</b><div id="hudlist"></div></div>
+
+<a-scene cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 40"
+         renderer="antialias: true; foveationLevel: 1"
+         webxr="optionalFeatures: local-floor, bounded-floor"
+         loading-screen="enabled: false">
+
+  <a-entity id="rig" position="0 0 12.8" rig-move wasd-controls="acceleration: 40">
+    <a-entity id="cam" camera="far: 80" look-controls position="0 1.6 0"></a-entity>
+    <a-entity id="lhand" laser-controls="hand: left" raycaster="objects: .clickable; far: 40; lineColor: #f3d58a; lineOpacity: .6"></a-entity>
+    <a-entity id="rhand" laser-controls="hand: right" raycaster="objects: .clickable; far: 40; lineColor: #f3d58a; lineOpacity: .6"></a-entity>
+  </a-entity>
+
+  <!-- Освітлення -->
+  <a-light type="ambient" color="#fff4e0" intensity="1.1"></a-light>
+  <a-light type="directional" color="#ffffff" intensity="0.5" position="2 6 3"></a-light>
+
+  <!-- Зала: 9 м × 28 м × 4 м -->
+  <a-plane position="0 0 0" rotation="-90 0 0" width="9" height="28" color="#6a4d38"></a-plane>
+  <a-plane position="0 4 0" rotation="90 0 0" width="9" height="28" color="#f0ebe0"></a-plane>
+  <a-plane position="-4.5 2 0" rotation="0 90 0" width="28" height="4" color="#d8d0bf"></a-plane>
+  <a-plane position="4.5 2 0" rotation="0 -90 0" width="28" height="4" color="#d8d0bf"></a-plane>
+  <a-plane position="0 2 -14" rotation="0 0 0" width="9" height="4" color="#d8d0bf"></a-plane>
+  <a-plane position="0 2 14" rotation="0 180 0" width="9" height="4" color="#d8d0bf"></a-plane>
+  <!-- Лавки -->
+  <a-box position="0 0.22 4" width="0.7" height="0.44" depth="2.4" color="#3b2b22"></a-box>
+  <a-box position="0 0.22 -4" width="0.7" height="0.44" depth="2.4" color="#3b2b22"></a-box>
+
+  <a-entity id="gallery"></a-entity>
+</a-scene>
+
+<script>
+const THREE = AFRAME.THREE;
+
+/* =====================================================================
+   СПИСОК КАРТИН. Саме тут можна змінювати підписи й порядок.
+   files   – (необов'язково) точні назви файлів на Wikimedia Commons;
+             якщо вказано, шукається спочатку вони.
+   queries – пошукові запити по Commons, якщо файл не вказано/не знайдено.
+   match   – регулярний вираз, якому має відповідати назва файлу.
+   prefer  – (необов'язково) що вважати кращим збігом.
+   avoid   – (необов'язково) що відкидати.
+   ===================================================================== */
+const PAINTINGS = [
+  { artist:'Мікеланджело Мерізі да Караваджо', title:'Кошик з фруктами', year:'бл. 1599',
+    queries:['Caravaggio Canestra di frutta','Caravaggio Basket of Fruit Ambrosiana'],
+    match:/canestra|basket of fruit/i },
+  { artist:'Віллем Калф', title:'Пронк-натюрморт із чашею Гольбейна, чашею-наутілусом, келихом і вазою з фруктами', year:'бл. 1678',
+    files:['Willem Kalf - Pronk Still Life with Holbein Bowl, Nautilus Cup, Glass Goblet, and Fruit Dish - Google Art Project.jpg'],
+    queries:['Willem Kalf Pronk Still Life Holbein Bowl Nautilus Cup','Willem Kalf Getty still life nautilus'],
+    match:/kalf/i, prefer:/holbein|pronk/i },
+  { artist:'Доменіко Гірландайо', title:'Портрет Джованни Торнабуони', year:'1489–1490',
+    files:['Domenico Ghirlandaio - Portrait of Giovanna Tornabuoni - Google Art Project.jpg','Domenico Ghirlandaio - Portrait of Giovanna degli Albizzi Tornabuoni - Google Art Project.jpg'],
+    queries:['Ghirlandaio Giovanna Tornabuoni portrait Thyssen','Domenico Ghirlandaio Portrait of Giovanna Tornabuoni'],
+    match:/tornabuoni/i, prefer:/portrait|ritratto|giovanna/i, avoid:/chapel|cappella|fresco|visitation|birth|nativity/i },
+  { artist:'Дієго Веласкес', title:'Інфанта Маргарита Тереза в блакитній сукні', year:'1659',
+    queries:['Velázquez Infanta Margarita Teresa in a Blue Dress Kunsthistorisches','Velázquez Infanta Margarita azul Viena'],
+    match:/margarita/i, prefer:/blue|azul|blau|wien|vienna|kunsthist/i, avoid:/meninas|menina|pink|rosa|rose/i },
+  { artist:'Рогір ван дер Вейден', title:'Портрет дами', year:'бл. 1460',
+    queries:['Rogier van der Weyden Portrait of a Lady National Gallery of Art','Rogier van der Weyden Portrait of a Woman Washington'],
+    match:/weyden.*(lady|woman|dame)|(lady|woman|dame).*weyden/i, prefer:/lady|national gallery|washington|nga/i },
+  { artist:'Брати Лімбург', title:'Розкішний часослов герцога Беррійського: Падіння бунтівних ангелів', year:'1412–1416',
+    files:['Folio 64v - The Fall of the Rebel Angels.jpg'],
+    queries:['Très Riches Heures Chute des anges rebelles','Très Riches Heures Fall of the Rebel Angels folio 64v'],
+    match:/anges|angels|rebel/i },
+  { artist:'Брати Лімбург', title:'Розкішний часослов герцога Беррійського: Травень', year:'1412–1416',
+    files:['Folio 5v - The Month of May.jpg','Folio 5v - May.jpg','Les Très Riches Heures du duc de Berry mai.jpg'],
+    queries:['Très Riches Heures mai folio 5v','Très Riches Heures duc de Berry May calendar'],
+    match:/\b(mai|may)\b|folio 5v/i },
+  { artist:'Дієго Веласкес', title:'Меніни', year:'1656',
+    files:['Las Meninas, by Diego Velázquez, from Prado in Google Earth.jpg'],
+    queries:['Velázquez Las Meninas Prado'],
+    match:/meninas/i, avoid:/picasso|copy|mazo|goya|dali|dalí|replica|reproduction|sketch/i },
+  { artist:'Ганс Гольбейн Молодший', title:'Посли', year:'1533',
+    files:['Hans Holbein the Younger - The Ambassadors - Google Art Project.jpg'],
+    queries:['Holbein The Ambassadors National Gallery'],
+    match:/ambassadors/i, avoid:/skull|anamorph/i },
+  { artist:'Петрус Крістус', title:'Портрет молодої жінки', year:'бл. 1470',
+    files:['Petrus Christus - Portrait of a Young Girl - Google Art Project.jpg'],
+    queries:['Petrus Christus Portrait of a Young Girl Berlin','Petrus Christus Portrait of a Young Woman Gemäldegalerie'],
+    match:/christus.*(girl|woman|young|jeune)|(girl|woman|young|jeune).*christus/i },
+  { artist:'Лавінія Фонтана', title:'Портрет шляхетної дами', year:'бл. 1580',
+    queries:['Lavinia Fontana Portrait of a Noblewoman National Museum of Women in the Arts','Lavinia Fontana Noblewoman'],
+    match:/fontana.*(noblewoman|noble woman|lady|woman)|(noblewoman|noble woman|lady).*fontana/i }
+];
+
+const IMG_WIDTH = 1600;      // ширина зображення для Quest 2 (менше = швидше й легше для пам'яті)
+const BOX_W = 2.6, BOX_H = 2.0, CY = 1.85;
+
+/* ----------------------------- Wikimedia ----------------------------- */
+const API = 'https://commons.wikimedia.org/w/api.php';
+const DEF_AVOID = /\b(detail|details|crop|cropped|fragment|sketch|x-ray|xray|infrared|stamp|postcard|replica|reproduction)\b/i;
+
+async function api(params){
+  const u = new URL(API);
+  const all = Object.assign({format:'json', origin:'*'}, params);
+  for (const k in all) u.searchParams.set(k, all[k]);
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+function toCandidates(json){
+  const pages = Object.values((json.query && json.query.pages) || {});
+  return pages.filter(p => p.imageinfo && p.imageinfo[0])
+              .map(p => ({title:p.title, ii:p.imageinfo[0]}))
+              .filter(c => /^image\/(jpeg|png)$/.test(c.ii.mime));
+}
+const INFO = {action:'query', prop:'imageinfo', iiprop:'url|size|mime', iiurlwidth:IMG_WIDTH};
+
+async function resolve(p){
+  if (p.files && p.files.length){
+    const j = await api(Object.assign({titles:p.files.map(f => 'File:' + f).join('|')}, INFO));
+    const c = toCandidates(j);
+    if (c.length) return c[0];
+  }
+  for (const q of p.queries){
+    const j = await api(Object.assign({generator:'search', gsrsearch:q + ' filetype:bitmap', gsrnamespace:6, gsrlimit:30}, INFO));
+    let c = toCandidates(j).filter(c =>
+      p.match.test(c.title) && !DEF_AVOID.test(c.title) &&
+      !(p.avoid && p.avoid.test(c.title)) && Math.min(c.ii.width, c.ii.height) >= 700);
+    c.sort((a, b) => {
+      const pa = p.prefer && p.prefer.test(a.title) ? 1 : 0;
+      const pb = p.prefer && p.prefer.test(b.title) ? 1 : 0;
+      return (pb - pa) || (b.ii.width * b.ii.height - a.ii.width * a.ii.height);
+    });
+    if (c.length) return c[0];
+  }
+  return null;
+}
+
+/* ------------------------------ Допоміжне ---------------------------- */
+function el(tag, attrs, parent){
+  const e = document.createElement(tag);
+  for (const k in (attrs || {})) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function whenLoaded(e, fn){ e.hasLoaded ? fn() : e.addEventListener('loaded', fn, {once:true}); }
+function setMap(entity, texture){
+  const mesh = entity.getObject3D('mesh');
+  if (mesh.material) mesh.material.dispose();
+  mesh.material = new THREE.MeshBasicMaterial({map:texture, toneMapped:false});
+}
+function srgb(t){ if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding; }
+
+function fitText(ctx, text, weightStyle, size, maxW){
+  let s = size;
+  do { ctx.font = weightStyle + ' ' + s + 'px Georgia, "Times New Roman", serif'; s -= 2; }
+  while (ctx.measureText(text).width > maxW && s > 18);
+}
+function plaqueCanvas(p, note){
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 300;
+  const x = c.getContext('2d');
+  x.fillStyle = '#1b1511'; x.fillRect(0, 0, 1024, 300);
+  x.strokeStyle = '#b99a5b'; x.lineWidth = 6; x.strokeRect(10, 10, 1004, 280);
+  x.textAlign = 'center'; x.fillStyle = '#f3d58a';
+  fitText(x, p.artist, 'bold', 50, 940); x.fillText(p.artist, 512, 82);
+  x.fillStyle = '#f1e8d2';
+  fitText(x, p.title, 'italic', 46, 940); x.fillText(p.title, 512, 165);
+  x.fillStyle = '#c8bfa8';
+  fitText(x, p.year, 'normal', 40, 940); x.fillText(p.year, 512, 232);
+  if (note){ x.fillStyle = '#ff9a9a'; x.font = '24px sans-serif'; x.fillText(note, 512, 275); }
+  return c;
+}
+function textCanvas(lines, w, h){
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  x.fillStyle = '#1b1511'; x.fillRect(0, 0, w, h);
+  x.strokeStyle = '#b99a5b'; x.lineWidth = 8; x.strokeRect(12, 12, w - 24, h - 24);
+  x.textAlign = 'center';
+  lines.forEach(l => {
+    x.fillStyle = l.color || '#f1e8d2';
+    fitText(x, l.text, l.style || 'normal', l.size, w - 100);
+    x.fillText(l.text, w / 2, l.y);
+  });
+  return c;
+}
+
+/* ------------------------------ Будуємо залу ------------------------- */
+const root = document.querySelector('#gallery');
+const hud = document.querySelector('#hudlist');
+const slots = [];
+
+// Вступний напис на задній стіні
+(function(){
+  const t = new THREE.CanvasTexture(textCanvas([
+    {text:'Галерея старих майстрів', style:'bold', size:84, y:150, color:'#f3d58a'},
+    {text:'Лівий стік — рух · правий стік — поворот', size:44, y:260},
+    {text:'Промінь + тригер на картині — підійти до неї', size:44, y:330}
+  ], 1400, 420));
+  srgb(t);
+  const e = el('a-plane', {position:'0 2.3 13.9', rotation:'0 180 0', width:3.5, height:1.05, material:'color:#222'}, root);
+  whenLoaded(e, () => setMap(e, t));
+})();
+
+PAINTINGS.forEach((p, i) => {
+  const left = i % 2 === 0, k = Math.floor(i / 2);
+  const x = left ? -4.46 : 4.46;
+  const z = left ? 11.25 - k * 4.5 : 9 - k * 4.5;
+  const rotY = left ? 90 : -90;
+
+  const g = el('a-entity', {position:`${x} 0 ${z}`, rotation:`0 ${rotY} 0`}, root);
+  const frame = el('a-box', {width:BOX_W * 0.7 + 0.16, height:BOX_H * 0.8 + 0.16, depth:0.08, color:'#2d2118', position:`0 ${CY} 0`}, g);
+  const art = el('a-plane', {width:BOX_W * 0.7, height:BOX_H * 0.8, position:`0 ${CY} 0.045`, class:'clickable', material:'shader:flat; color:#555'}, g);
+  const plaque = el('a-plane', {width:1.7, height:0.5, position:`0 ${CY - BOX_H * 0.4 - 0.4} 0.03`, material:'shader:flat; color:#222'}, g);
+
+  whenLoaded(plaque, () => { const t = new THREE.CanvasTexture(plaqueCanvas(p)); srgb(t); setMap(plaque, t); });
+
+  art.addEventListener('click', () => goTo(x, z, rotY));
+  slots.push({p, g, frame, art, plaque});
+});
+
+function goTo(x, z, rotY){
+  const r = document.querySelector('#rig').object3D, a = rotY * Math.PI / 180, d = 2.4;
+  r.position.set(x + Math.sin(a) * d, 0, z + Math.cos(a) * d);
+  r.rotation.y = a;
+}
+
+function log(ok, text){
+  const d = document.createElement('div'); d.className = ok ? 'ok' : 'bad'; d.textContent = (ok ? '✓ ' : '✗ ') + text;
+  hud.appendChild(d);
+}
+
+function applyImage(slot, c){
+  const ii = c.ii, w0 = ii.thumbwidth || ii.width, h0 = ii.thumbheight || ii.height;
+  const s = Math.min(BOX_W / w0, BOX_H / h0), w = w0 * s, h = h0 * s;
+  const {art, frame, plaque} = slot;
+  art.setAttribute('width', w); art.setAttribute('height', h);
+  frame.setAttribute('width', w + 0.16); frame.setAttribute('height', h + 0.16);
+  plaque.setAttribute('position', `0 ${CY - h / 2 - 0.4} 0.03`);
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    const tex = new THREE.Texture(img); srgb(tex);
+    tex.anisotropy = 4; tex.needsUpdate = true;
+    whenLoaded(art, () => setMap(art, tex));
+    log(true, slot.p.title + '  ←  ' + c.title);
+  };
+  img.onerror = () => failSlot(slot, 'зображення не завантажилось');
+  img.src = ii.thumburl || ii.url;
+}
+function failSlot(slot, why){
+  log(false, slot.p.title + ' — ' + why);
+  const t = new THREE.CanvasTexture(plaqueCanvas(slot.p, '(зображення не знайдено)')); srgb(t);
+  whenLoaded(slot.plaque, () => setMap(slot.plaque, t));
+}
+
+// Завантаження з обмеженням паралельності (3 одночасно)
+(async function(){
+  let next = 0;
+  async function worker(){
+    while (next < slots.length){
+      const slot = slots[next++];
+      try {
+        const c = await resolve(slot.p);
+        c ? applyImage(slot, c) : failSlot(slot, 'не знайдено на Commons');
+      } catch (e){ failSlot(slot, e.message); }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  document.querySelector('#hud b').textContent = 'Картини оброблено';
+})();
+
+/* ------------------------------ Рух по залі -------------------------- */
+AFRAME.registerComponent('rig-move', {
+  init(){
+    this.axis = {x:0, y:0};
+    this.snapReady = true;
+    this.cam = document.querySelector('#cam');
+    this.q = new THREE.Quaternion();
+    this.f = new THREE.Vector3();
+    document.querySelector('#lhand').addEventListener('thumbstickmoved', e => {
+      this.axis.x = e.detail.x; this.axis.y = e.detail.y;
+    });
+    document.querySelector('#rhand').addEventListener('thumbstickmoved', e => {
+      if (Math.abs(e.detail.x) > 0.7 && this.snapReady){
+        this.el.object3D.rotation.y -= Math.sign(e.detail.x) * Math.PI / 6;
+        this.snapReady = false;
+      } else if (Math.abs(e.detail.x) < 0.3){ this.snapReady = true; }
+    });
+  },
+  tick(t, dt){
+    const p = this.el.object3D.position;
+    const {x, y} = this.axis;
+    if (Math.hypot(x, y) > 0.15){
+      this.cam.object3D.getWorldQuaternion(this.q);
+      this.f.set(0, 0, -1).applyQuaternion(this.q); this.f.y = 0; this.f.normalize();
+      const sp = 2.2 * dt / 1000, fx = this.f.x, fz = this.f.z;
+      p.x += (fx * -y + -fz * x) * sp;
+      p.z += (fz * -y +  fx * x) * sp;
+    }
+    p.x = Math.max(-4, Math.min(4, p.x));
+    p.z = Math.max(-13.5, Math.min(13.5, p.z));
+  }
+});
+</script>
+</body>
+</html>
